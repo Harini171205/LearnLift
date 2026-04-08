@@ -1,0 +1,29 @@
+{
+  "name": "learnlift-server",
+  "version": "1.0.0",
+  "description": "LearnLift backend for student development system",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "dev": "nodemon src/server.js",
+    "start": "node src/server.js",
+    "test": "node --test",
+    "smoke:e2e": "node scripts/e2eSmoke.js",
+    "seed:questions": "node scripts/seedQuestionBank.js",
+    "seed:google-opportunities": "node scripts/seedGoogleOpportunities.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "firebase-admin": "^12.6.0",
+    "helmet": "^7.1.0",
+    "http-status-codes": "^2.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^8.5.1",
+    "morgan": "^1.10.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.4"
+  }
+}
