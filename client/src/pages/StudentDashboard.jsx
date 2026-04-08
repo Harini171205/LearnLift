@@ -15,6 +15,7 @@ import { studentService } from "../services/studentService";
 
 const navItems = [
   { label: "Dashboard",      path: "/student/dashboard" },
+  { label: "Leaderboard",    path: "/leaderboard" },
   { label: "Skill Learning", path: "/student/skills" },
   { label: "Assessments",    path: "/student/assessments" },
   { label: "Submissions",    path: "/student/submissions" },
@@ -44,6 +45,22 @@ const StudentDashboard = () => {
       <div className="row g-3 mb-4">
         <div className="col-sm-6 col-lg-3">
           <StatCard title="Total Credits" value={data?.totalCredits || 0} subtitle="Earned so far" />
+        </div>
+        <div className="col-sm-6 col-lg-3">
+          <StatCard
+            title="CGPA"
+            value={Number(data?.student?.cgpa || 0).toFixed(2)}
+            subtitle="Current academic score"
+            accentColor="#3b82f6"
+          />
+        </div>
+        <div className="col-sm-6 col-lg-3">
+          <StatCard
+            title="Attendance %"
+            value={`${Number(data?.student?.attendance || 0).toFixed(1)}%`}
+            subtitle="Overall attendance"
+            accentColor="#f97316"
+          />
         </div>
         <div className="col-sm-6 col-lg-3">
           <StatCard title="Selected Skills" value={data?.student?.selectedSkills?.length || 0} subtitle="Learning tracks" accentColor="#06d6a0" />
@@ -102,6 +119,16 @@ const StudentDashboard = () => {
                     <div className="text-muted" style={{ fontSize: ".78rem" }}>
                       Attempt #{item.attemptNumber}
                     </div>
+                    <div style={{ fontSize: ".75rem" }}>
+                      <span className={`badge ${item.reviewStatus === "approved" ? "bg-success" : item.reviewStatus === "rejected" ? "bg-danger" : "bg-warning text-dark"}`}>
+                        {item.reviewStatus === "approved" ? "Approved" : item.reviewStatus === "rejected" ? "Rejected" : "Pending"}
+                      </span>
+                    </div>
+                    {item.reviewStatus === "rejected" && item.reviewFeedback && (
+                      <div className="text-danger" style={{ fontSize: ".74rem", maxWidth: 200 }}>
+                        Feedback: {item.reviewFeedback}
+                      </div>
+                    )}
                   </div>
                   <div className="text-end">
                     <span
@@ -110,7 +137,9 @@ const StudentDashboard = () => {
                     >
                       {item.score}%
                     </span>
-                    <div style={{ fontSize: ".75rem", color: "#6b7280" }}>+{item.creditsAwarded} cr</div>
+                    <div style={{ fontSize: ".75rem", color: "#6b7280" }}>
+                      {item.reviewStatus === "approved" ? `+${item.creditsAwarded || 0} cr` : "Credits pending"}
+                    </div>
                   </div>
                 </div>
               ))

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import DashboardLayout from "../components/layout/DashboardLayout";
 import { useAuth } from "../context/AuthContext";
 import { useApiData } from "../hooks/useApiData";
@@ -6,6 +7,7 @@ import { studentService } from "../services/studentService";
 
 const navItems = [
   { label: "Dashboard",      path: "/student/dashboard" },
+  { label: "Leaderboard",    path: "/leaderboard" },
   { label: "Skill Learning", path: "/student/skills" },
   { label: "Assessments",    path: "/student/assessments" },
   { label: "Submissions",    path: "/student/submissions" },
@@ -14,10 +16,13 @@ const navItems = [
 
 const SkillLearningPage = () => {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [selectedSkillIds, setSelectedSkillIds] = useState([]);
   const [activeCategory, setActiveCategory] = useState("All");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [assessmentCountBySkill, setAssessmentCountBySkill] = useState({});
+  const [loadingAssessmentCounts, setLoadingAssessmentCounts] = useState(false);
 
   const { data: skills, loading, error } = useApiData(
     () => studentService.getSkills(),
@@ -31,6 +36,51 @@ const SkillLearningPage = () => {
     activeCategory === "All"
       ? allSkills
       : allSkills.filter((s) => s.category === activeCategory);
+
+  const skillIdsKey = useMemo(
+    () => allSkills.map((skill) => skill._id).filter(Boolean).sort().join("|"),
+    [allSkills]
+  );
+
+  useEffect(() => {
+    if (!allSkills.length) {
+      setAssessmentCountBySkill({});
+      return;
+    }
+
+    let cancelled = false;
+
+    const fetchAssessmentCounts = async () => {
+      try {
+        setLoadingAssessmentCounts(true);
+        const entries = await Promise.all(
+          allSkills.map(async (skill) => {
+            try {
+              const res = await studentService.getAssessments(skill._id);
+              const list = Array.isArray(res?.data) ? res.data : [];
+              return [skill._id, list.length];
+            } catch {
+              return [skill._id, 0];
+            }
+          })
+        );
+
+        if (!cancelled) {
+          setAssessmentCountBySkill(Object.fromEntries(entries));
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingAssessmentCounts(false);
+        }
+      }
+    };
+
+    fetchAssessmentCounts();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [skillIdsKey]);
 
   const toggleSkill = (skillId) =>
     setSelectedSkillIds((prev) =>
@@ -51,6 +101,10 @@ const SkillLearningPage = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  const openSkillContent = (skillId) => {
+    navigate(`/student/skills/${skillId}`);
   };
 
   return (
@@ -94,6 +148,11 @@ const SkillLearningPage = () => {
         ) : (
           filtered.map((skill) => (
             <div key={skill._id} className="col-sm-6 col-lg-4">
+              {(() => {
+                const assessmentCount = Number(assessmentCountBySkill[skill._id] || 0);
+                const hasAssessments = assessmentCount > 0;
+
+                return (
               <div
                 className="ll-skill-card"
                 style={selectedSkillIds.includes(skill._id) ? { borderTop: "3px solid var(--ll-primary)" } : {}}
@@ -106,6 +165,9 @@ const SkillLearningPage = () => {
                     {skill.createdBy?.name && (
                       <small className="d-block text-muted">Added by: {skill.createdBy.name}</small>
                     )}
+                    <small className="d-block mt-1" style={{ color: hasAssessments ? "var(--ll-success)" : "#6b7280", fontWeight: 600 }}>
+                      {loadingAssessmentCounts ? "Checking assessments..." : `${assessmentCount} assessment${assessmentCount === 1 ? "" : "s"} available`}
+                    </small>
                   </div>
                   <button
                     className={`btn btn-sm ${selectedSkillIds.includes(skill._id) ? "btn-ll" : "btn-outline-secondary"}`}
@@ -146,11 +208,14 @@ const SkillLearningPage = () => {
                     </span>
                   ))}
                 </div>
-
-                <a href="/student/assessments" className="btn btn-ll btn-sm w-100">
-                  Start Assessment
-                </a>
+                <div className="d-flex gap-2">
+                  <button type="button" className="btn btn-ll btn-sm flex-grow-1" onClick={() => openSkillContent(skill._id)}>
+                    Start Learning
+                  </button>
+                </div>
               </div>
+                );
+              })()}
             </div>
           ))
         )}

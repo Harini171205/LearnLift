@@ -4,6 +4,11 @@ import { ApiError } from "./ApiError.js";
 
 const getJwtSecret = () => {
   if (!process.env.JWT_SECRET) {
+    if (process.env.NODE_ENV !== "production") {
+      console.warn("JWT_SECRET is not configured. Using development fallback secret.");
+      return "learnlift_dev_fallback_secret_change_me";
+    }
+
     throw new ApiError(StatusCodes.INTERNAL_SERVER_ERROR, "JWT_SECRET is not configured", {
       code: "JWT_SECRET_MISSING"
     });

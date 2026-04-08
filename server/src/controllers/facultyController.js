@@ -18,6 +18,18 @@ const sanitizeResources = (resources = []) =>
       type: item.type
     }));
 
+const sanitizeText = (value) => (typeof value === "string" ? value.trim() : "");
+
+const sanitizeTestCases = (testCases = []) =>
+  Array.isArray(testCases)
+    ? testCases
+      .filter((item) => item && (typeof item.input === "string" || typeof item.output === "string"))
+      .map((item) => ({
+        input: sanitizeText(item.input),
+        output: sanitizeText(item.output)
+      }))
+    : [];
+
 const categoryFromSection = (section) => {
   if (section === "core_subject") return "core subjects";
   return section;
@@ -28,13 +40,25 @@ export const addQuestion = asyncHandler(async (req, res) => {
     ...req.body,
     category: req.body.category || categoryFromSection(req.body.section),
     level: Number(req.body.level) || 1,
-    options: (req.body.options || []).filter((value) => String(value).trim())
+    options: (req.body.options || []).filter((value) => String(value).trim()),
+    openTestCases: sanitizeTestCases(req.body.openTestCases),
+    hiddenTestCases: sanitizeTestCases(req.body.hiddenTestCases)
   };
 
   if (payload.questionType === "mcq" && payload.options.length < 2) {
     throw new ApiError(StatusCodes.BAD_REQUEST, "MCQ questions must include at least 2 options", {
       code: "VALIDATION_ERROR"
     });
+  }
+
+  if (payload.questionType === "programming") {
+    if (!payload.openTestCases.length || !payload.hiddenTestCases.length) {
+      throw new ApiError(
+        StatusCodes.BAD_REQUEST,
+        "Programming questions require at least 1 visible test case and 1 hidden test case",
+        { code: "PROGRAMMING_TEST_CASES_REQUIRED" }
+      );
+    }
   }
 
   const question = await Question.create({
@@ -73,6 +97,12 @@ export const updateQuestion = asyncHandler(async (req, res) => {
   if (payload.options) {
     payload.options = payload.options.filter((value) => String(value).trim());
   }
+  if (payload.openTestCases !== undefined) {
+    payload.openTestCases = sanitizeTestCases(payload.openTestCases);
+  }
+  if (payload.hiddenTestCases !== undefined) {
+    payload.hiddenTestCases = sanitizeTestCases(payload.hiddenTestCases);
+  }
 
   const question = await Question.findByIdAndUpdate(req.params.questionId, payload, { new: true })
     .populate("createdBy", "name email");
@@ -99,14 +129,67 @@ export const createAssessment = asyncHandler(async (req, res) => {
     throw new ApiError(StatusCodes.NOT_FOUND, "Skill not found for assessment", { code: "SKILL_NOT_FOUND" });
   }
 
-  const requestedQuestionIds = (req.body.questions || []).map(String).filter(Boolean);
-  const uniqueQuestionIds = [...new Set(requestedQuestionIds)].slice(0, Number(req.body.questionCount) || 20);
+  const assessmentType = String(req.body.assessmentType || "").toLowerCase();
+  const parsedLevel = req.body.level === "" || req.body.level === null || req.body.level === undefined
+    ? null
+    : Number(req.body.level);
 
-  const overlappingAssessments = await Assessment.find({
+  if (assessmentType === "programming") {
+    if (!Number.isInteger(parsedLevel) || parsedLevel < 1 || parsedLevel > 10) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, "Programming assessments require a level between 1 and 10", {
+        code: "INVALID_ASSESSMENT_LEVEL"
+      });
+    }
+  }
+
+  if (assessmentType !== "programming" && parsedLevel !== null && (!Number.isInteger(parsedLevel) || parsedLevel < 1 || parsedLevel > 10)) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, "Assessment level must be between 1 and 10 when provided", {
+      code: "INVALID_ASSESSMENT_LEVEL"
+    });
+  }
+
+  const parsedLevels = Array.isArray(req.body.levels)
+    ? [...new Set(req.body.levels.map((item) => String(item || "").trim()).filter(Boolean))]
+    : [];
+  const assessmentLevels = assessmentType === "mcq" && parsedLevels.length > 0 ? parsedLevels : [];
+
+  const requestedQuestionCount = Number(req.body.questionCount);
+  if (!Number.isInteger(requestedQuestionCount) || requestedQuestionCount <= 0) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, "questionCount must be a positive integer", {
+      code: "INVALID_QUESTION_COUNT"
+    });
+  }
+
+  if (requestedQuestionCount > 20) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, "questionCount cannot be greater than 20", {
+      code: "QUESTION_COUNT_LIMIT_EXCEEDED"
+    });
+  }
+
+  const requestedQuestionIds = (req.body.questions || []).map(String).filter(Boolean);
+  const uniqueQuestionIds = [...new Set(requestedQuestionIds)].slice(0, requestedQuestionCount);
+
+  if (uniqueQuestionIds.length !== requestedQuestionCount) {
+    throw new ApiError(
+      StatusCodes.BAD_REQUEST,
+      `Select exactly ${requestedQuestionCount} question(s) to match questionCount.`,
+      { code: "QUESTION_COUNT_MISMATCH" }
+    );
+  }
+
+  const overlapFilter = {
     skill: req.body.skill,
-    level: { $ne: req.body.level },
+    assessmentType,
     questions: { $in: uniqueQuestionIds }
-  }).select("level questions");
+  };
+
+  if (parsedLevel !== null) {
+    overlapFilter.level = { $ne: parsedLevel };
+  }
+
+  const overlappingAssessments = parsedLevel === null
+    ? []
+    : await Assessment.find(overlapFilter).select("level questions");
 
   if (overlappingAssessments.length > 0) {
     const usedQuestionIds = new Set(
@@ -124,11 +207,19 @@ export const createAssessment = asyncHandler(async (req, res) => {
   }
 
   const assessment = await Assessment.findOneAndUpdate(
-    { skill: req.body.skill, level: req.body.level },
+    {
+      skill: req.body.skill,
+      assessmentType,
+      level: parsedLevel
+    },
     {
       ...req.body,
+      assessmentType,
+      level: parsedLevel,
+      levels: assessmentLevels,
+      creditPoints: Math.max(0, Math.round(Number(req.body.creditPoints) || 0)),
       passPercentage: Number(req.body.passPercentage) || 80,
-      questionCount: Number(req.body.questionCount) || 20,
+      questionCount: requestedQuestionCount,
       timeLimitMinutes: Number(req.body.timeLimitMinutes) || 30,
       questions: uniqueQuestionIds
     },
@@ -138,9 +229,162 @@ export const createAssessment = asyncHandler(async (req, res) => {
   res.status(StatusCodes.CREATED).json(successResponse({ message: "Assessment saved", data: assessment }));
 });
 
+export const getAssessments = asyncHandler(async (req, res) => {
+  const assessments = await Assessment.find({})
+    .populate("skill", "name category")
+    .populate("questions", "section level questionType")
+    .sort({ updatedAt: -1, createdAt: -1 })
+    .lean();
+
+  res.status(StatusCodes.OK).json(successResponse({ data: assessments }));
+});
+
+export const updateAssessment = asyncHandler(async (req, res) => {
+  const { assessmentId } = req.params;
+  const payload = {};
+  const existingAssessment = await Assessment.findById(assessmentId).select("creditPoints").lean();
+
+  if (!existingAssessment) {
+    throw new ApiError(StatusCodes.NOT_FOUND, "Assessment not found", { code: "ASSESSMENT_NOT_FOUND" });
+  }
+
+  if (req.body.title !== undefined) payload.title = String(req.body.title || "").trim();
+  if (req.body.creditPoints !== undefined) payload.creditPoints = Math.max(0, Math.round(Number(req.body.creditPoints) || 0));
+  if (req.body.passPercentage !== undefined) payload.passPercentage = Number(req.body.passPercentage) || 80;
+  if (req.body.timeLimitMinutes !== undefined) payload.timeLimitMinutes = Number(req.body.timeLimitMinutes) || 30;
+  if (req.body.isActive !== undefined) payload.isActive = Boolean(req.body.isActive);
+  if (Array.isArray(req.body.levels)) {
+    payload.levels = [...new Set(req.body.levels.map((item) => String(item || "").trim()).filter(Boolean))];
+  }
+  if (req.body.questionCount !== undefined) {
+    payload.questionCount = Number(req.body.questionCount);
+  }
+  if (Array.isArray(req.body.questions)) {
+    payload.questions = [...new Set(req.body.questions.map((id) => String(id || "").trim()).filter(Boolean))];
+  }
+
+  if (!Object.keys(payload).length) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, "No updatable fields provided", {
+      code: "INVALID_ASSESSMENT_UPDATE"
+    });
+  }
+
+  if (Array.isArray(payload.questions)) {
+    if (payload.questions.length < 1) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, "Assessment must contain at least one question", {
+        code: "ASSESSMENT_QUESTIONS_REQUIRED"
+      });
+    }
+
+    const foundQuestions = await Question.countDocuments({ _id: { $in: payload.questions } });
+    if (foundQuestions !== payload.questions.length) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, "One or more selected questions are invalid", {
+        code: "INVALID_ASSESSMENT_QUESTIONS"
+      });
+    }
+  }
+
+  const nextQuestionCount = payload.questionCount;
+  if (nextQuestionCount !== undefined && !Number.isInteger(nextQuestionCount)) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, "Question count must be an integer", {
+      code: "INVALID_QUESTION_COUNT"
+    });
+  }
+  if (nextQuestionCount !== undefined && (nextQuestionCount < 1 || nextQuestionCount > 20)) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, "Question count must be between 1 and 20", {
+      code: "INVALID_QUESTION_COUNT"
+    });
+  }
+
+  if (Array.isArray(payload.questions) && nextQuestionCount !== undefined && payload.questions.length !== nextQuestionCount) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, "Selected questions count must match questionCount", {
+      code: "ASSESSMENT_QUESTION_COUNT_MISMATCH"
+    });
+  }
+
+  const assessment = await Assessment.findByIdAndUpdate(assessmentId, payload, { new: true })
+    .populate("skill", "name category")
+    .populate("questions", "section level questionType");
+
+  const shouldSyncCompletedCredits = payload.creditPoints !== undefined;
+
+  if (shouldSyncCompletedCredits) {
+    const nextCredits = Number(payload.creditPoints) || 0;
+    const approvedAttempts = await Attempt.find({
+      assessment: assessmentId,
+      reviewStatus: "approved",
+      creditsAwarded: { $gt: 0 }
+    }).select("_id student creditsAwarded");
+
+    if (approvedAttempts.length > 0) {
+      const attemptUpdates = [];
+      const creditUpdates = [];
+      const deltaByStudent = new Map();
+
+      approvedAttempts.forEach((attempt) => {
+        const previousCredits = Number(attempt.creditsAwarded) || 0;
+        const delta = nextCredits - previousCredits;
+        if (delta === 0) return;
+
+        attemptUpdates.push({
+          updateOne: {
+            filter: { _id: attempt._id },
+            update: { $set: { creditsAwarded: nextCredits } }
+          }
+        });
+
+        creditUpdates.push({
+          updateMany: {
+            filter: { sourceType: "assessment", sourceId: attempt._id },
+            update: {
+              $set: {
+                points: nextCredits,
+                remarks: `Assessment credits synced to latest assessment value (${nextCredits})`
+              }
+            }
+          }
+        });
+
+        const studentId = String(attempt.student);
+        deltaByStudent.set(studentId, (deltaByStudent.get(studentId) || 0) + delta);
+      });
+
+      if (attemptUpdates.length > 0) {
+        await Attempt.bulkWrite(attemptUpdates);
+      }
+
+      if (creditUpdates.length > 0) {
+        await Credit.bulkWrite(creditUpdates);
+      }
+
+      if (deltaByStudent.size > 0) {
+        const studentUpdates = Array.from(deltaByStudent.entries())
+          .filter(([, delta]) => delta !== 0)
+          .map(([studentId, delta]) => ({
+            updateOne: {
+              filter: { _id: studentId },
+              update: {
+                $inc: {
+                  totalCredits: delta,
+                  assessmentCredits: delta
+                }
+              }
+            }
+          }));
+
+        if (studentUpdates.length > 0) {
+          await Student.bulkWrite(studentUpdates);
+        }
+      }
+    }
+  }
+
+  res.status(StatusCodes.OK).json(successResponse({ message: "Assessment updated", data: assessment }));
+});
+
 export const overrideAttempt = asyncHandler(async (req, res) => {
   const { attemptId } = req.params;
-  const { score, creditsAwarded, reviewNote = "" } = req.body;
+  const { score, reviewNote = "" } = req.body;
 
   const attempt = await Attempt.findById(attemptId).populate("assessment", "passPercentage level title");
   if (!attempt) {
@@ -148,10 +392,9 @@ export const overrideAttempt = asyncHandler(async (req, res) => {
   }
 
   const hasScoreUpdate = score !== undefined;
-  const hasCreditsUpdate = creditsAwarded !== undefined;
 
-  if (!hasScoreUpdate && !hasCreditsUpdate && !String(reviewNote).trim()) {
-    throw new ApiError(StatusCodes.BAD_REQUEST, "Provide score, credits, or review note for override", {
+  if (!hasScoreUpdate && !String(reviewNote).trim()) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, "Provide score or review note for override", {
       code: "INVALID_OVERRIDE_REQUEST"
     });
   }
@@ -166,12 +409,7 @@ export const overrideAttempt = asyncHandler(async (req, res) => {
     attempt.passed = attempt.score >= passPercentage;
   }
 
-  let nextCredits = originalCredits;
-  if (hasCreditsUpdate) {
-    const parsedCredits = Number(creditsAwarded);
-    nextCredits = Number.isNaN(parsedCredits) ? originalCredits : Math.max(0, Math.round(parsedCredits));
-    attempt.creditsAwarded = nextCredits;
-  }
+  const nextCredits = originalCredits;
 
   const overrideEvent = {
     overriddenBy: req.user.id,
@@ -193,40 +431,7 @@ export const overrideAttempt = asyncHandler(async (req, res) => {
     overrideHistory: [...previousHistory, overrideEvent]
   };
 
-  const deltaCredits = nextCredits - originalCredits;
-  if (hasCreditsUpdate) {
-    const creditRecord = await Credit.findOne({
-      student: attempt.student,
-      sourceType: "assessment",
-      sourceId: attempt._id
-    });
-
-    if (nextCredits > 0) {
-      if (creditRecord) {
-        creditRecord.points = nextCredits;
-        creditRecord.remarks = `Faculty override for Level ${attempt.levelCompleted}${reviewNote ? `: ${String(reviewNote).trim()}` : ""}`;
-        await creditRecord.save();
-      } else {
-        await Credit.create({
-          student: attempt.student,
-          sourceType: "assessment",
-          sourceId: attempt._id,
-          points: nextCredits,
-          remarks: `Faculty override for Level ${attempt.levelCompleted}${reviewNote ? `: ${String(reviewNote).trim()}` : ""}`
-        });
-      }
-    } else if (creditRecord) {
-      await Credit.findByIdAndDelete(creditRecord._id);
-    }
-
-    if (deltaCredits !== 0) {
-      const student = await Student.findById(attempt.student).select("totalCredits");
-      if (student) {
-        student.totalCredits = Math.max(0, (Number(student.totalCredits) || 0) + deltaCredits);
-        await student.save();
-      }
-    }
-  }
+  const deltaCredits = 0;
 
   await attempt.save();
 
@@ -247,6 +452,8 @@ export const createSkill = asyncHandler(async (req, res) => {
   const skill = await Skill.create({
     name: req.body.name.trim(),
     category: req.body.category,
+    concepts: sanitizeText(req.body.concepts),
+    notes: sanitizeText(req.body.notes),
     resources: sanitizeResources(req.body.resources),
     createdBy: req.user.id
   });
@@ -264,6 +471,8 @@ export const updateSkill = asyncHandler(async (req, res) => {
   if (req.body.name) updatePayload.name = req.body.name.trim();
   if (req.body.category) updatePayload.category = req.body.category;
   if (req.body.resources) updatePayload.resources = sanitizeResources(req.body.resources);
+  if (req.body.concepts !== undefined) updatePayload.concepts = sanitizeText(req.body.concepts);
+  if (req.body.notes !== undefined) updatePayload.notes = sanitizeText(req.body.notes);
 
   const skill = await Skill.findByIdAndUpdate(req.params.skillId, updatePayload, { new: true });
   if (!skill) {

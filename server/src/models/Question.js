@@ -1,5 +1,13 @@
 import mongoose from "mongoose";
 
+const testCaseSchema = new mongoose.Schema(
+  {
+    input: { type: String, default: "" },
+    output: { type: String, default: "" }
+  },
+  { _id: false }
+);
+
 const questionSchema = new mongoose.Schema(
   {
     question: { type: String, required: true },
@@ -52,6 +60,11 @@ const questionSchema = new mongoose.Schema(
     },
     sampleTestCaseInput: { type: String },
     expectedOutput: { type: String },
+    inputFormat: { type: String, default: "" },
+    outputFormat: { type: String, default: "" },
+    constraints: { type: String, default: "" },
+    openTestCases: [testCaseSchema],
+    hiddenTestCases: [testCaseSchema],
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "Student", required: true }
   },
   { timestamps: true }

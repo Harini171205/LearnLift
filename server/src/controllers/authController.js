@@ -21,7 +21,22 @@ export const createSession = asyncHandler(async (req, res) => {
     throw new ApiError(StatusCodes.UNAUTHORIZED, "Missing Firebase token", { code: "MISSING_FIREBASE_TOKEN" });
   }
 
-  const decoded = await verifyFirebaseIdToken(firebaseToken);
+  let decoded;
+  try {
+    decoded = await verifyFirebaseIdToken(firebaseToken);
+  } catch (error) {
+    const message = (error?.message || "").toLowerCase();
+
+    if (message.includes("credential") || message.includes("metadata.google.internal")) {
+      throw new ApiError(StatusCodes.SERVICE_UNAVAILABLE, "Firebase Admin is not configured on server", {
+        code: "FIREBASE_ADMIN_NOT_CONFIGURED"
+      });
+    }
+
+    throw new ApiError(StatusCodes.UNAUTHORIZED, "Invalid Firebase token", {
+      code: "INVALID_FIREBASE_TOKEN"
+    });
+  }
   const email = (decoded.email || "").toLowerCase().trim();
   const name = decoded.name || "User";
 
@@ -38,16 +53,27 @@ export const createSession = asyncHandler(async (req, res) => {
     });
   }
 
+  const loginProvider = req.body.loginProvider || "google";
   let user = await Student.findOne({ email });
+  const isNewUser = !user;
+
   if (!user) {
     user = await Student.create({
       name,
       email,
-      role
+      role,
+      loginProvider,
+      lastLoginAt: new Date(),
+      isNewUser: true
     });
   } else {
     user.name = name;
     user.role = role;
+    user.loginProvider = loginProvider;
+    user.lastLoginAt = new Date();
+    if (user.isNewUser && !isNewUser) {
+      user.isNewUser = false;
+    }
     await user.save();
   }
 

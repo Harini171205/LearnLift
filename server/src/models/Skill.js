@@ -17,6 +17,8 @@ const skillSchema = new mongoose.Schema(
       enum: ["programming", "aptitude", "core", "web", "cloud", "core subjects", "development skills"],
       required: true
     },
+    concepts: { type: String, default: "" },
+    notes: { type: String, default: "" },
     resources: [resourceSchema],
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "Student", default: null }
   },

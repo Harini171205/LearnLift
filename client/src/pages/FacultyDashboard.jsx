@@ -1,76 +1,96 @@
 import { useState } from "react";
 import DashboardLayout from "../components/layout/DashboardLayout";
 import StatCard from "../components/common/StatCard";
+import StudentDetailsModal from "../components/StudentDetailsModal";
 import { useAuth } from "../context/AuthContext";
 import { useApiData } from "../hooks/useApiData";
 import { facultyService } from "../services/facultyService";
 
 const navItems = [
   { label: "Dashboard", path: "/faculty/dashboard" },
-  { label: "Question Bank", path: "/faculty/questions" }
+  { label: "Question Bank", path: "/faculty/questions" },
+  { label: "Leaderboard", path: "/leaderboard" }
 ];
 
 const FacultyDashboard = () => {
   const { user } = useAuth();
-  const { data, loading, error, setData, setError } = useApiData(() => facultyService.getStudentProgress(), [user?.email]);
-  const [overrideTarget, setOverrideTarget] = useState(null);
-  const [overrideForm, setOverrideForm] = useState({ score: "", creditsAwarded: "", reviewNote: "" });
-  const [savingOverride, setSavingOverride] = useState(false);
+  const { data, loading, error } = useApiData(() => facultyService.getStudentProgress(), [user?.email]);
+  const {
+    data: belowAveragePayload,
+    loading: belowAverageLoading,
+    error: belowAverageError,
+    setData: setBelowAveragePayload
+  } = useApiData(() => facultyService.getBelowAverageStudents(), [user?.email]);
+
   const [successMessage, setSuccessMessage] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [selectedStudentId, setSelectedStudentId] = useState(null);
+  const [isStudentDetailsOpen, setIsStudentDetailsOpen] = useState(false);
+  const [notifyLoadingByStudent, setNotifyLoadingByStudent] = useState({});
 
   const students = data?.students || [];
   const recentAttempts = data?.recentAttempts || [];
   const assessmentLeaderboard = data?.assessmentLeaderboard || [];
-  const overrideAudit = data?.overrideAudit || [];
   const passedAttempts = recentAttempts.filter((item) => item.passed).length;
+  const overallAverageScore = Number(belowAveragePayload?.meta?.overallAverageScore || 0);
+  const belowAverageStudents = Array.isArray(belowAveragePayload?.data) ? belowAveragePayload.data : [];
 
-  const refreshProgress = async () => {
-    try {
-      const response = await facultyService.getStudentProgress();
-      setData(response.data || {});
-    } catch (err) {
-      setError(err.message || "Failed to refresh student progress");
+  const openStudentDetails = (studentId) => {
+    setSelectedStudentId(studentId);
+    setIsStudentDetailsOpen(true);
+  };
+
+  const runStudentSearch = async (query) => {
+    const normalized = String(query || "").trim();
+    setSearchQuery(normalized);
+
+    if (!normalized) {
+      setSearchResults([]);
+      return;
     }
-  };
-
-  const beginOverride = (attempt) => {
-    setOverrideTarget(attempt);
-    setOverrideForm({
-      score: String(attempt.score ?? 0),
-      creditsAwarded: String(attempt.creditsAwarded ?? 0),
-      reviewNote: ""
-    });
-  };
-
-  const applyOverride = async (e) => {
-    e.preventDefault();
-    if (!overrideTarget?._id) return;
 
     try {
-      setSavingOverride(true);
-      setSuccessMessage("");
-      setError("");
-      const payload = {
-        score: Number(overrideForm.score),
-        creditsAwarded: Number(overrideForm.creditsAwarded)
-      };
-      if (overrideForm.reviewNote.trim()) {
-        payload.reviewNote = overrideForm.reviewNote.trim();
-      }
-      await facultyService.overrideAttempt(overrideTarget._id, payload);
-      await refreshProgress();
-      setSuccessMessage("Attempt override saved successfully.");
-      setOverrideTarget(null);
-    } catch (err) {
-      setError(err.message || "Failed to apply attempt override");
+      setSearchLoading(true);
+      const response = await facultyService.searchStudents(normalized);
+      setSearchResults(Array.isArray(response?.data) ? response.data : []);
+    } catch (_) {
+      setSearchResults([]);
     } finally {
-      setSavingOverride(false);
+      setSearchLoading(false);
     }
+  };
+
+  const notifyStudent = async (student) => {
+    try {
+      setNotifyLoadingByStudent((prev) => ({ ...prev, [student.id]: true }));
+      await facultyService.notifyStudent({ studentId: student.id });
+
+      setSuccessMessage(`Notification sent to ${student.name}`);
+      setTimeout(() => setSuccessMessage(""), 3000);
+    } catch (err) {
+      setSuccessMessage(err.message || "Unable to send notification");
+      setTimeout(() => setSuccessMessage(""), 3000);
+    } finally {
+      setNotifyLoadingByStudent((prev) => ({ ...prev, [student.id]: false }));
+    }
+  };
+
+  const removeNotifiedFromList = (studentId) => {
+    setBelowAveragePayload((prev) => {
+      if (!prev || !Array.isArray(prev.data)) return prev;
+      return {
+        ...prev,
+        data: prev.data.filter((student) => student.id !== studentId)
+      };
+    });
   };
 
   return (
     <DashboardLayout title="Faculty Dashboard" navItems={navItems}>
       {error && <div className="alert alert-danger mb-3">{error}</div>}
+      {belowAverageError && <div className="alert alert-danger mb-3">{belowAverageError}</div>}
       {successMessage && <div className="alert alert-success mb-3">{successMessage}</div>}
 
       {loading && (
@@ -91,6 +111,124 @@ const FacultyDashboard = () => {
         </div>
       </div>
 
+      <div className="card ll-chart-card mb-4">
+        <div className="card-body">
+          <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <h6 className="card-title fw-bold mb-0">Student Search</h6>
+            <span className="badge bg-light text-dark">Search by name or register number</span>
+          </div>
+          <div className="row g-2 mb-3">
+            <div className="col-12 col-md-8">
+              <input
+                className="form-control"
+                placeholder="e.g. Arjun or 23CSE102"
+                value={searchQuery}
+                onChange={(event) => runStudentSearch(event.target.value)}
+              />
+            </div>
+            <div className="col-12 col-md-4 text-md-end">
+              {searchLoading ? <span className="text-muted small">Searching...</span> : null}
+            </div>
+          </div>
+
+          {searchQuery && searchResults.length === 0 && !searchLoading ? (
+            <p className="text-muted mb-0">No students found.</p>
+          ) : null}
+
+          {searchResults.length > 0 ? (
+            <div className="table-responsive">
+              <table className="table table-sm table-hover align-middle mb-0">
+                <thead className="table-light">
+                  <tr>
+                    <th>Name</th>
+                    <th>Register No</th>
+                    <th>Department</th>
+                    <th>Average Score</th>
+                    <th>Credit Points</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {searchResults.map((student) => (
+                    <tr key={student.id}>
+                      <td className="fw-semibold">{student.name}</td>
+                      <td>{student.registerNumber || "N/A"}</td>
+                      <td>{student.department || "N/A"}</td>
+                      <td>{Number(student.averageScore || 0).toFixed(2)}%</td>
+                      <td>{student.totalCredits || 0}</td>
+                      <td>
+                        <button className="btn btn-sm btn-outline-primary" onClick={() => openStudentDetails(student.id)}>
+                          View Details
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="card ll-chart-card mb-4">
+        <div className="card-body">
+          <div className="d-flex justify-content-between align-items-center mb-3">
+            <h6 className="card-title fw-bold mb-0">Below Average Students</h6>
+            <span className="badge bg-warning text-dark">System Average: {overallAverageScore.toFixed(2)}%</span>
+          </div>
+
+          {belowAverageLoading ? (
+            <div className="text-muted small">Loading below-average students...</div>
+          ) : belowAverageStudents.length === 0 ? (
+            <p className="text-muted mb-0">No below-average students found.</p>
+          ) : (
+            <div className="table-responsive">
+              <table className="table table-sm table-hover align-middle mb-0">
+                <thead className="table-light">
+                  <tr>
+                    <th>Name</th>
+                    <th>Department</th>
+                    <th>Average Score</th>
+                    <th>Credit Points</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {belowAverageStudents.map((student) => (
+                    <tr key={student.id} className="table-danger">
+                      <td className="fw-semibold">{student.name}</td>
+                      <td>{student.department}</td>
+                      <td>{Number(student.averageScore || 0).toFixed(2)}%</td>
+                      <td>{student.totalCredits || 0}</td>
+                      <td>
+                        <div className="d-flex gap-2">
+                          <button
+                            className="btn btn-sm btn-outline-primary"
+                            onClick={() => openStudentDetails(student.id)}
+                          >
+                            View Details
+                          </button>
+                          <button
+                            className="btn btn-sm btn-warning"
+                            disabled={Boolean(notifyLoadingByStudent[student.id])}
+                            onClick={async () => {
+                              await notifyStudent(student);
+                              removeNotifiedFromList(student.id);
+                            }}
+                          >
+                            {notifyLoadingByStudent[student.id] ? "Sending..." : "Notify"}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
       <div className="row g-4">
         <div className="col-12 col-xl-7">
           <div className="card ll-chart-card h-100">
@@ -108,13 +246,12 @@ const FacultyDashboard = () => {
                       <th>Credits</th>
                       <th>Time</th>
                       <th>Status</th>
-                      <th>Action</th>
                     </tr>
                   </thead>
                   <tbody>
                     {recentAttempts.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="text-center text-muted py-4">No assessment attempts yet.</td>
+                        <td colSpan={8} className="text-center text-muted py-4">No assessment attempts yet.</td>
                       </tr>
                     ) : recentAttempts.map((attempt) => (
                       <tr key={attempt._id}>
@@ -133,68 +270,11 @@ const FacultyDashboard = () => {
                             {attempt.passed ? "Passed" : "Failed"}
                           </span>
                         </td>
-                        <td>
-                          <button className="btn btn-sm btn-outline-primary" onClick={() => beginOverride(attempt)}>
-                            Override
-                          </button>
-                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-
-              {overrideTarget && (
-                <form className="border rounded-3 p-3 mt-3" onSubmit={applyOverride}>
-                  <div className="d-flex justify-content-between align-items-center mb-3">
-                    <h6 className="fw-bold mb-0">Attempt Override Panel</h6>
-                    <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setOverrideTarget(null)}>
-                      Close
-                    </button>
-                  </div>
-                  <p className="small text-muted mb-3">
-                    {overrideTarget.student?.name || "Student"} | {overrideTarget.assessment?.skill?.name || "Skill"} | Attempt #{overrideTarget.attemptNumber}
-                  </p>
-                  <div className="row g-2 mb-3">
-                    <div className="col-md-4">
-                      <label className="form-label">Corrected Score (%)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        className="form-control"
-                        value={overrideForm.score}
-                        onChange={(e) => setOverrideForm((prev) => ({ ...prev, score: e.target.value }))}
-                        required
-                      />
-                    </div>
-                    <div className="col-md-4">
-                      <label className="form-label">Corrected Credits</label>
-                      <input
-                        type="number"
-                        min={0}
-                        className="form-control"
-                        value={overrideForm.creditsAwarded}
-                        onChange={(e) => setOverrideForm((prev) => ({ ...prev, creditsAwarded: e.target.value }))}
-                        required
-                      />
-                    </div>
-                    <div className="col-md-4">
-                      <label className="form-label">Reason / Note</label>
-                      <input
-                        className="form-control"
-                        value={overrideForm.reviewNote}
-                        onChange={(e) => setOverrideForm((prev) => ({ ...prev, reviewNote: e.target.value }))}
-                        placeholder="Re-evaluation correction"
-                      />
-                    </div>
-                  </div>
-                  <button type="submit" className="btn btn-ll" disabled={savingOverride}>
-                    {savingOverride ? <span className="spinner-border spinner-border-sm me-2" /> : null}
-                    Save Override
-                  </button>
-                </form>
-              )}
             </div>
           </div>
         </div>
@@ -242,51 +322,13 @@ const FacultyDashboard = () => {
         </div>
       </div>
 
-      <div className="card ll-chart-card mt-4">
-        <div className="card-body">
-          <h6 className="fw-bold mb-3">Attempt Override Audit</h6>
-          <div className="table-responsive">
-            <table className="table table-hover align-middle mb-0">
-              <thead className="table-light">
-                <tr>
-                  <th>When</th>
-                  <th>Student</th>
-                  <th>Skill</th>
-                  <th>Attempt</th>
-                  <th>Score (Before to After)</th>
-                  <th>Credits (Before to After)</th>
-                  <th>Updated By</th>
-                  <th>Note</th>
-                </tr>
-              </thead>
-              <tbody>
-                {overrideAudit.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="text-center text-muted py-4">No override records yet.</td>
-                  </tr>
-                ) : overrideAudit.map((entry, index) => (
-                  <tr key={`${entry.attemptId}-${index}`}>
-                    <td>{entry.overriddenAt ? new Date(entry.overriddenAt).toLocaleString() : "-"}</td>
-                    <td>
-                      <div className="fw-semibold">{entry.studentName}</div>
-                      <div className="small text-muted">{entry.studentEmail}</div>
-                    </td>
-                    <td>{entry.skillName} (L{entry.level})</td>
-                    <td>#{entry.attemptNumber}</td>
-                    <td>{entry.previousScore}% to {entry.newScore}%</td>
-                    <td>{entry.previousCredits} to {entry.newCredits}</td>
-                    <td>
-                      <div className="fw-semibold">{entry.overriddenByName}</div>
-                      <div className="small text-muted">{entry.overriddenByEmail}</div>
-                    </td>
-                    <td>{entry.reviewNote || "-"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
+      <StudentDetailsModal
+        studentId={selectedStudentId}
+        onClose={() => setIsStudentDetailsOpen(false)}
+        isOpen={isStudentDetailsOpen}
+        fetchFunction={facultyService.getStudentFullDetails}
+      />
+
     </DashboardLayout>
   );
 };

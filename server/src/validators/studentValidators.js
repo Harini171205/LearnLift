@@ -9,7 +9,9 @@ export const submitAssessmentSchema = {
   body: [
     { field: "assessmentId", required: true, isObjectId: true },
     { field: "score", type: "number", min: 0, max: 100 },
-    { field: "timeTakenInSeconds", required: true, type: "number", min: 1 }
+    { field: "timeTakenInSeconds", required: true, type: "number", min: 1 },
+    { field: "videoUrl", type: "string", minLength: 5 },
+    { field: "video_url", type: "string", minLength: 5 }
   ]
 };
 
@@ -42,5 +44,31 @@ export const submitProjectSchema = {
     { field: "githubRepoLink", required: true, type: "string", minLength: 5 },
     { field: "liveProjectLink", type: "string", minLength: 5 },
     { field: "screenshotProofUrl", type: "string", minLength: 5 }
+  ]
+};
+
+export const runProgrammingCodeSchema = {
+  body: [
+    { field: "questionId", required: true, isObjectId: true },
+    { field: "language", required: true, type: "string", enum: ["c", "cpp", "java", "python"] },
+    { field: "sourceCode", required: true, type: "string", minLength: 1 }
+  ]
+};
+
+export const analyzeProctoringSampleSchema = {
+  body: [
+    { field: "faceCount", required: true, type: "number", min: 0, max: 10 },
+    { field: "identityConfidence", type: "number", min: 0, max: 1 },
+    { field: "noFaceStreak", type: "number", min: 0, max: 50 },
+    { field: "multiFaceStreak", type: "number", min: 0, max: 50 },
+    { field: "identityLowStreak", type: "number", min: 0, max: 50 }
+  ]
+};
+
+export const submitProgrammingCodeSchema = {
+  body: [
+    { field: "questionId", required: true, isObjectId: true },
+    { field: "language", required: true, type: "string", enum: ["c", "cpp", "java", "python"] },
+    { field: "sourceCode", required: true, type: "string", minLength: 1 }
   ]
 };

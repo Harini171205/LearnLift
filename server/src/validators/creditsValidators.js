@@ -4,7 +4,7 @@ export const reviewSubmissionSchema = {
       field: "submissionType",
       required: true,
       type: "string",
-      enum: ["certification", "internship", "competition", "project"]
+      enum: ["certification", "internship", "competition", "project", "assessment"]
     },
     { field: "submissionId", required: true, isObjectId: true }
   ]
@@ -37,4 +37,43 @@ export const updateOpportunitySchema = {
     { field: "isActive", type: "boolean" }
   ],
   params: [{ field: "opportunityId", required: true, isObjectId: true }]
+};
+
+export const approveAssessmentReviewSchema = {
+  params: [{ field: "attemptId", required: true, isObjectId: true }],
+  body: [
+    { field: "creditPoints", type: "number", min: 0 },
+    { field: "feedback", type: "string", minLength: 2 }
+  ]
+};
+
+export const rejectAssessmentReviewSchema = {
+  params: [{ field: "attemptId", required: true, isObjectId: true }],
+  body: [
+    { field: "feedback", required: true, type: "string", minLength: 2 }
+  ]
+};
+
+export const overrideAssessmentAttemptSchema = {
+  params: [{ field: "attemptId", required: true, isObjectId: true }],
+  body: [
+    { field: "score", type: "number", min: 0, max: 100 },
+    { field: "reviewNote", type: "string", minLength: 2 }
+  ]
+};
+
+export const updateSubmissionCreditPointsSchema = {
+  params: [
+    {
+      field: "submissionType",
+      required: true,
+      type: "string",
+      enum: ["certification", "internship", "competition", "project"]
+    },
+    { field: "submissionId", required: true, isObjectId: true }
+  ],
+  body: [
+    { field: "creditPoints", required: true, type: "number", min: 0 },
+    { field: "reviewNotes", type: "string", minLength: 2 }
+  ]
 };

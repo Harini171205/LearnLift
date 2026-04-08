@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { signInWithPopup, signOut } from "firebase/auth";
-import { auth, googleProvider } from "../services/firebase";
+import { auth, firebaseErrorMessage, googleProvider } from "../services/firebase";
 import { ALLOWED_EMAIL_RULES } from "../utils/roles";
 
 const AuthContext = createContext(null);
@@ -29,6 +29,10 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const loginWithGoogle = async (role) => {
+    if (!auth || !googleProvider) {
+      throw new Error(firebaseErrorMessage || "Firebase is not configured.");
+    }
+
     const result = await signInWithPopup(auth, googleProvider);
     const email = (result.user.email || "").toLowerCase();
 
@@ -45,7 +49,7 @@ export const AuthProvider = ({ children }) => {
         "Content-Type": "application/json",
         Authorization: `Bearer ${firebaseToken}`
       },
-      body: JSON.stringify({ role })
+      body: JSON.stringify({ role, loginProvider: "google" })
     });
 
     const session = await response.json();
@@ -70,6 +74,12 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = async () => {
+    if (!auth) {
+      window.localStorage.removeItem(AUTH_STORAGE_KEY);
+      setUser(null);
+      return;
+    }
+
     await signOut(auth);
     window.localStorage.removeItem(AUTH_STORAGE_KEY);
     setUser(null);

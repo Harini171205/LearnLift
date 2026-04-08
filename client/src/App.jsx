@@ -8,10 +8,12 @@ import HomePage from "./pages/HomePage";
 import Leaderboard from "./pages/Leaderboard";
 import LoginPage from "./pages/LoginPage";
 import QuestionManagementPage from "./pages/QuestionManagementPage";
+import SkillContentPage from "./pages/SkillContentPage";
 import SkillLearningPage from "./pages/SkillLearningPage";
 import StudentHistoryPage from "./pages/StudentHistoryPage";
 import StudentSubmissionsPage from "./pages/StudentSubmissionsPage";
 import StudentDashboard from "./pages/StudentDashboard";
+import StudentProfilePage from "./pages/StudentProfilePage";
 import { ROLES } from "./utils/roles";
 
 const App = () => {
@@ -31,10 +33,26 @@ const App = () => {
           }
         />
         <Route
+          path="/student/profile"
+          element={
+            <ProtectedRoute role={ROLES.STUDENT}>
+              <StudentProfilePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/student/skills"
           element={
             <ProtectedRoute role={ROLES.STUDENT}>
               <SkillLearningPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/student/skills/:skillId"
+          element={
+            <ProtectedRoute role={ROLES.STUDENT}>
+              <SkillContentPage />
             </ProtectedRoute>
           }
         />
@@ -108,7 +126,7 @@ const App = () => {
         <Route
           path="/leaderboard"
           element={
-            <ProtectedRoute role={ROLES.CREDITS_TEAM}>
+            <ProtectedRoute>
               <Leaderboard />
             </ProtectedRoute>
           }

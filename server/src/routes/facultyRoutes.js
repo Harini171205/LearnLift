@@ -5,13 +5,15 @@ import {
   createSkill,
   deleteQuestion,
   deleteSkill,
+  getAssessments,
   getSkills,
   getQuestions,
   getStudentProgress,
-  overrideAttempt,
+  updateAssessment,
   updateQuestion,
   updateSkill
 } from "../controllers/facultyController.js";
+import { getStudentFullDetails } from "../controllers/studentController.js";
 import { authenticate, authorize, ROLES } from "../middlewares/authMiddleware.js";
 import { validateRequest } from "../middlewares/validateRequest.js";
 import {
@@ -20,7 +22,7 @@ import {
   createSkillSchema,
   deleteQuestionSchema,
   deleteSkillSchema,
-  overrideAttemptSchema,
+  updateAssessmentSchema,
   updateQuestionSchema,
   updateSkillSchema
 } from "../validators/facultyValidators.js";
@@ -34,8 +36,10 @@ router.get("/questions", getQuestions);
 router.patch("/questions/:questionId", validateRequest(updateQuestionSchema), updateQuestion);
 router.delete("/questions/:questionId", validateRequest(deleteQuestionSchema), deleteQuestion);
 router.post("/create-assessment", validateRequest(createAssessmentSchema), createAssessment);
+router.get("/assessments", getAssessments);
+router.patch("/assessments/:assessmentId", validateRequest(updateAssessmentSchema), updateAssessment);
 router.get("/student-progress", getStudentProgress);
-router.patch("/attempts/:attemptId/override", validateRequest(overrideAttemptSchema), overrideAttempt);
+router.get("/students/:studentId/details", getStudentFullDetails);
 
 router.post("/skills", validateRequest(createSkillSchema), createSkill);
 router.get("/skills", getSkills);
